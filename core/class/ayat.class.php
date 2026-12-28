@@ -68,9 +68,34 @@ class ayat extends eqLogic {
         }
 	}
 
+    /**
+     * Protège un argument de ligne de commande.
+     * escapeshellarg() n'est pas utilisé car, selon la locale du serveur, il supprime les caractères accentués.
+     */
+    public static function shellArg($_value) {
+        return "'" . str_replace(array("\0", "'"), array('', "'\\''"), (string) $_value) . "'";
+    }
+
+    /**
+     * Appelle l'API et renvoie la réponse si elle contient les trois éditions demandées, sinon null
+     */
+    public function callApi($_url) {
+        log::add('ayat', 'debug', 'Appel ' . $_url);
+        $result = @file_get_contents($_url, false, stream_context_create(array('http' => array('timeout' => 30))));
+        $body = json_decode((string) $result, true);
+        if (!isset($body['data'][0]) || !isset($body['data'][1]) || !isset($body['data'][2])) {
+            log::add('ayat', 'error', __('Réponse invalide de api.alquran.cloud, vérifiez le récitateur et le numéro demandé', __FILE__));
+            return null;
+        }
+        return $body;
+    }
+
     public function callAyah($param) {
-        $url = 'http://api.alquran.cloud/ayah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
-        $body = json_decode(file_get_contents($url), true);
+        $url = 'https://api.alquran.cloud/v1/ayah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
+        $body = $this->callApi($url);
+        if ($body === null) {
+            return;
+        }
         $this->checkAndUpdateCmd('arabic', $body['data'][0]['text']);
         $this->checkAndUpdateCmd('translation', $body['data'][2]['text']);
         $this->checkAndUpdateCmd('audio', $body['data'][0]['audio']);
@@ -91,18 +116,25 @@ class ayat extends eqLogic {
         $sub = explode('-', $param);
         $arabic = $translation = $juz = '';
         $audio = $audiotranslation = [];
+        $body = null;
         for ($i=$sub[0]; $i <= $sub[1]; $i++) {
             if ($sourate == 0) {
                 $param = $i;
             } else {
                 $param = $sourate . ':' . $i;
             }
-            $url = 'http://api.alquran.cloud/ayah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
-            $body = json_decode(file_get_contents($url), true);
+            $url = 'https://api.alquran.cloud/v1/ayah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
+            $body = $this->callApi($url);
+            if ($body === null) {
+                return;
+            }
             $arabic .= $body['data'][0]['text'] . ' - ' . $body['data'][0]['numberInSurah'];
             $translation .= $body['data'][2]['numberInSurah'] . ' - ' . $body['data'][2]['text'];
             $audio[] = $body['data'][0]['audio'];
             $audiotranslation[] = $body['data'][1]['audio'];
+        }
+        if ($body === null) {
+            return;
         }
         $this->checkAndUpdateCmd('arabic', $arabic);
         $this->checkAndUpdateCmd('translation', $translation);
@@ -121,8 +153,11 @@ class ayat extends eqLogic {
     }
 
     public function callSourah($param) {
-        $url = 'http://api.alquran.cloud/surah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
-        $body = json_decode(file_get_contents($url), true);
+        $url = 'https://api.alquran.cloud/v1/surah/' . $param . '/editions/ar.' . $this->getConfiguration('recite') . ',fr.leclerc,fr.hamidullah';
+        $body = $this->callApi($url);
+        if ($body === null) {
+            return;
+        }
         $arabic = $translation = $juz = '';
         $audio = $audiotranslation = [];
         foreach ($body['data'][0]['ayahs'] as $ayah) {
@@ -160,8 +195,8 @@ class ayat extends eqLogic {
         log::add('ayat', 'debug', 'list : ' . $list);
         $data_path = realpath(dirname(__FILE__)) . '/../../data/' . $this->getId() . '_' . $lang . '.mp3';
         $resource_path = realpath(dirname(__FILE__) . '/../../resources');
-        log::add('ayat', 'debug', $resource_path . '/dwld.sh "' . $list . '" ' . $data_path );
-        passthru('/bin/bash ' . $resource_path . '/dwld.sh "' . $list . '" ' . $data_path);
+        log::add('ayat', 'debug', 'Fichier audio : ' . $data_path);
+        exec('/bin/bash ' . self::shellArg($resource_path . '/dwld.sh') . ' ' . self::shellArg($list) . ' ' . self::shellArg($data_path) . ' 2>&1');
 	}
 
 }
